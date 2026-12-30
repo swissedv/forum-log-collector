@@ -8,7 +8,7 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 
 ## Team roles
 
-- Authors, reviewers and approvers: [YOUR-GITHUB-NAME](https://github.com/YOUR-GITHUB-NAME)
+- Authors, reviewers and approvers: [swissedv](https://github.com/swissedv)
 
 Changes from other contributors are reviewed before they are merged. Every signing request is approved manually.
 
