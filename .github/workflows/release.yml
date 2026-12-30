@@ -1,0 +1,75 @@
+# Builds a release when a tag such as v2.1.0 is pushed.
+# Signing only runs once the variable SIGNPATH_ORGANIZATION_ID is set.
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      SIGNING: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: dotnet build src/ForumLogCollector.csproj -c Release -o out
+
+      - name: Check version
+        shell: pwsh
+        run: |
+          $version = (Get-Item 'out/Forum Log Collector.exe').VersionInfo.ProductVersion
+          if ("v$version" -ne $env:GITHUB_REF_NAME) {
+            throw "Tag $env:GITHUB_REF_NAME does not match version $version in src/AssemblyInfo.cs"
+          }
+
+      - name: Upload unsigned program
+        id: unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned
+          path: out/Forum Log Collector.exe
+          if-no-files-found: error
+
+      - name: Sign with SignPath
+        if: env.SIGNING == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $source = if ($env:SIGNING -eq 'true') { 'signed' } else { 'out' }
+          $exe = "$source/Forum Log Collector.exe"
+          if ($env:SIGNING -eq 'true' -and (Get-AuthenticodeSignature $exe).Status -ne 'Valid') {
+            throw 'The signature is not valid.'
+          }
+          New-Item -ItemType Directory 'package/Forum Log Collector' | Out-Null
+          Copy-Item $exe, 'LICENSE', 'README.md' 'package/Forum Log Collector'
+          Compress-Archive 'package/Forum Log Collector' 'Forum-Log-Collector.zip'
+          $hash = (Get-FileHash 'Forum-Log-Collector.zip' -Algorithm SHA256).Hash.ToLower()
+          "$hash  Forum-Log-Collector.zip" | Set-Content 'SHA256.txt'
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $signed = if ($env:SIGNING -eq 'true') { 'Signed release.' } else { 'This release is not signed yet.' }
+          $policy = "https://github.com/$env:GITHUB_REPOSITORY/blob/main/CODE_SIGNING_POLICY.md"
+          gh release create $env:GITHUB_REF_NAME 'Forum-Log-Collector.zip' 'SHA256.txt' --verify-tag --title "Forum Log Collector $env:GITHUB_REF_NAME" --notes "$signed See the [Code signing policy]($policy)."
+          if ($LASTEXITCODE -ne 0) { throw 'The release could not be created.' }
